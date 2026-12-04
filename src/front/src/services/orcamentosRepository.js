@@ -1,14 +1,10 @@
 import { STORAGE_KEYS } from '../constants/defaults.js';
 import { loadJson, saveJson } from '../lib/storage.js';
-import { ApiNotConfiguredError, isApiConfigured, request, USE_LOCAL_FALLBACK } from './apiClient.js';
+import { isApiConfigured, request, shouldUseLocalFallback, USE_LOCAL_FALLBACK } from './apiClient.js';
 import { fromApiOrcamento, toApiOrcamento } from './mappers.js';
 
 function localList() {
   return loadJson(STORAGE_KEYS.orcamentos, []);
-}
-
-function shouldFallback(error) {
-  return USE_LOCAL_FALLBACK && (error instanceof ApiNotConfiguredError || !isApiConfigured() || error.name === 'AbortError' || error.name === 'ApiRequestError' || error instanceof TypeError);
 }
 
 export function getPersistenceMode() {
@@ -22,7 +18,7 @@ export async function listOrcamentos() {
     const records = Array.isArray(data) ? data : data?.items || [];
     return { data: records.map(fromApiOrcamento), source: 'api' };
   } catch (error) {
-    if (!shouldFallback(error)) throw error;
+    if (!shouldUseLocalFallback(error)) throw error;
     return { data: localList(), source: 'local', warning: error.message };
   }
 }
@@ -35,7 +31,7 @@ export async function createOrcamento(record) {
     });
     return { data: fromApiOrcamento(data || record), source: 'api' };
   } catch (error) {
-    if (!shouldFallback(error)) throw error;
+    if (!shouldUseLocalFallback(error)) throw error;
     const next = [record, ...localList()];
     saveJson(STORAGE_KEYS.orcamentos, next);
     return { data: record, source: 'local', warning: error.message };
@@ -55,7 +51,7 @@ export async function clearOrcamentos() {
     await request('/orcamentos', { method: 'DELETE' });
     return { source: 'api' };
   } catch (error) {
-    if (!shouldFallback(error)) throw error;
+    if (!shouldUseLocalFallback(error)) throw error;
     saveJson(STORAGE_KEYS.orcamentos, []);
     return { source: 'local', warning: error.message };
   }

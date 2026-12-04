@@ -21,6 +21,14 @@ export function isApiConfigured() {
   return Boolean(API_BASE_URL);
 }
 
+const FALLBACK_ERROR_NAMES = new Set(['ApiNotConfiguredError', 'AbortError', 'ApiRequestError']);
+
+export function shouldUseLocalFallback(error) {
+  if (!USE_LOCAL_FALLBACK) return false;
+  if (!isApiConfigured()) return true;
+  return FALLBACK_ERROR_NAMES.has(error?.name) || error instanceof TypeError;
+}
+
 export async function request(path, options = {}) {
   if (!API_BASE_URL) throw new ApiNotConfiguredError();
 
