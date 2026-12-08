@@ -57,69 +57,76 @@ function resolveIntereixo(parametros: ParametrosCalculoInput): number {
   return 0.42;
 }
 
-export function calcularLaje(laje: LajeInput, parametros: ParametrosCalculoInput): CalculoLaje {
-  const comprimento = Math.max(0, parseNumber(laje.comprimento));
-  const largura = Math.max(0, parseNumber(laje.largura));
-  const ladoMenor = Math.max(0, parseNumber(laje.ladoMenor));
-  const quantidade = parsePositiveInteger(laje.quantidade, 1);
-  const intereixoMetros = Math.max(0.01, resolveIntereixo(parametros));
-  const capaMetros = Math.max(0, parseNumber(parametros.capaConcreto) / 100 || 0.04);
-  const perda = Math.max(0, parseNumber(parametros.perdaTecnica) / 100);
+const CAPA_PADRAO_METROS = 0.04;
+const CONSUMO_ISOPOR_M2 = 2.4;
+const AREA_POR_MALHA_M2 = 6;
 
-  let areaUnit = comprimento * largura;
-  let observacao = 'Laje regular';
-  let reducaoPorFaixa = 0;
-  let qtdFaixas = largura > 0 ? arredondamentoCasaLajes(largura / intereixoMetros) : 0;
-  let medidasProgressivas: number[] = [];
+type GeometriaLaje = Pick<CalculoLaje, 'areaUnit' | 'observacao' | 'qtdFaixas' | 'reducaoPorFaixa' | 'medidasProgressivas'>;
 
-  if (laje.irregular && ladoMenor > 0 && largura > ladoMenor) {
-    areaUnit = ((largura + ladoMenor) / 2) * comprimento;
-    const diferenca = largura - ladoMenor;
-    qtdFaixas = largura > 0 ? arredondamentoCasaLajes(largura / intereixoMetros) : 0;
-    reducaoPorFaixa = qtdFaixas > 0 ? round(diferenca / qtdFaixas, 2) : 0;
-    medidasProgressivas = Array.from({ length: Math.max(qtdFaixas + 1, 0) }, (_, index) => {
-      const medida = largura - reducaoPorFaixa * index;
-      return round(Math.max(0, medida), 2);
-    });
-    observacao = `Laje irregular: média das larguras (${round(largura, 2)}m e ${round(ladoMenor, 2)}m).`;
+function calcularGeometria(comprimento: number, largura: number, ladoMenor: number, irregular: boolean, intereixoMetros: number): GeometriaLaje {
+  const qtdFaixas = largura > 0 ? arredondamentoCasaLajes(largura / intereixoMetros) : 0;
+  const ehIrregular = irregular && ladoMenor > 0 && largura > ladoMenor;
+
+  if (!ehIrregular) {
+    return { areaUnit: comprimento * largura, observacao: 'Laje regular', qtdFaixas, reducaoPorFaixa: 0, medidasProgressivas: [] };
   }
 
-  const areaTotal = areaUnit * quantidade;
-  const areaComPerda = areaTotal * (1 + perda);
-  const concreto = areaTotal * capaMetros;
-  const isopor = Math.ceil(areaTotal * 2.4);
-  const malha = areaTotal / 6;
-  const vigotas = Math.max(qtdFaixas, 0) * quantidade;
-  const valorMateriais = areaComPerda * parseNumber(parametros.precoM2);
+  const reducaoPorFaixa = qtdFaixas > 0 ? round((largura - ladoMenor) / qtdFaixas, 2) : 0;
+  const medidasProgressivas = Array.from({ length: qtdFaixas + 1 }, (_, index) =>
+    round(Math.max(0, largura - reducaoPorFaixa * index), 2));
 
   return {
-    areaUnit: round(areaUnit, 3),
-    areaTotal: round(areaTotal, 3),
-    areaComPerda: round(areaComPerda, 3),
-    concreto: round(concreto, 3),
-    isopor,
-    malha: round(malha, 3),
-    vigotas,
-    valorMateriais: round(valorMateriais, 2),
-    valorSubtotal: round(valorMateriais, 2),
-    observacao,
+    areaUnit: ((largura + ladoMenor) / 2) * comprimento,
+    observacao: `Laje irregular: média das larguras (${round(largura, 2)}m e ${round(ladoMenor, 2)}m).`,
     qtdFaixas,
     reducaoPorFaixa,
     medidasProgressivas,
   };
 }
 
+export function calcularLaje(laje: LajeInput, parametros: ParametrosCalculoInput): CalculoLaje {
+  const comprimento = Math.max(0, parseNumber(laje.comprimento));
+  const largura = Math.max(0, parseNumber(laje.largura));
+  const ladoMenor = Math.max(0, parseNumber(laje.ladoMenor));
+  const quantidade = parsePositiveInteger(laje.quantidade, 1);
+  const intereixoMetros = Math.max(0.01, resolveIntereixo(parametros));
+  const capaMetros = Math.max(0, parseNumber(parametros.capaConcreto) / 100 || CAPA_PADRAO_METROS);
+  const perda = Math.max(0, parseNumber(parametros.perdaTecnica) / 100);
+
+  const geometria = calcularGeometria(comprimento, largura, ladoMenor, Boolean(laje.irregular), intereixoMetros);
+  const areaTotal = geometria.areaUnit * quantidade;
+  const areaComPerda = areaTotal * (1 + perda);
+  const valorMateriais = round(areaComPerda * parseNumber(parametros.precoM2), 2);
+
+  return {
+    ...geometria,
+    areaUnit: round(geometria.areaUnit, 3),
+    areaTotal: round(areaTotal, 3),
+    areaComPerda: round(areaComPerda, 3),
+    concreto: round(areaTotal * capaMetros, 3),
+    isopor: Math.ceil(areaTotal * CONSUMO_ISOPOR_M2),
+    malha: round(areaTotal / AREA_POR_MALHA_M2, 3),
+    vigotas: geometria.qtdFaixas * quantidade,
+    valorMateriais,
+    valorSubtotal: valorMateriais,
+  };
+}
+
+function somar(calculos: CalculoLaje[], campo: 'areaTotal' | 'concreto' | 'isopor' | 'malha' | 'vigotas' | 'valorMateriais'): number {
+  return calculos.reduce((acc, calc) => acc + calc[campo], 0);
+}
+
 export function calcularTotais(calculos: CalculoLaje[], lajes: LajeInput[], parametros: ParametrosCalculoInput) {
-  const materiais = calculos.reduce((acc, calc) => acc + calc.valorMateriais, 0);
+  const materiais = somar(calculos, 'valorMateriais');
   const frete = Math.max(0, parseNumber(parametros.valorFrete));
   const reforco = Math.max(0, parseNumber(parametros.reforco));
 
   return {
-    area: round(calculos.reduce((acc, calc) => acc + calc.areaTotal, 0), 3),
-    concreto: round(calculos.reduce((acc, calc) => acc + calc.concreto, 0), 3),
-    isopor: calculos.reduce((acc, calc) => acc + calc.isopor, 0),
-    malha: round(calculos.reduce((acc, calc) => acc + calc.malha, 0), 3),
-    vigotas: calculos.reduce((acc, calc) => acc + calc.vigotas, 0),
+    area: round(somar(calculos, 'areaTotal'), 3),
+    concreto: round(somar(calculos, 'concreto'), 3),
+    isopor: somar(calculos, 'isopor'),
+    malha: round(somar(calculos, 'malha'), 3),
+    vigotas: somar(calculos, 'vigotas'),
     materiais: round(materiais, 2),
     frete: round(frete, 2),
     reforco: round(reforco, 2),
